@@ -38,7 +38,7 @@ variable "mode" {
 
   validation {
     condition     = contains(["trial", "production"], var.mode)
-    error_message = "Set mode in terraform.tfvars to \"trial\" (can be torn down; also for a proof of concept) or \"production\" (refuses destroy)."
+    error_message = "Set mode in terraform.tfvars to \"trial\" (a test account, can be torn down) or \"production\" (refuses destroy)."
   }
 }
 

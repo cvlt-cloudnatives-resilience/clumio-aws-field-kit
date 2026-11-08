@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.1 (2026-11-08)
+
+- Wording only. Error messages say "trial" where they said "proof of concept", as the settings do. `tools/status.py` names the volume tag, `clumio-volume-profile`, when it finds nothing tagged.
+
 ## v1.0.0 (2026-11-08)
 
 The first release.

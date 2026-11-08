@@ -1018,7 +1018,8 @@ def clumio_get(path, unit=None):
 
 def print_records(records):
     if not records:
-        print(f"No resource in this Region carries the tag {TAG_KEY}. Tag what you want protected: {TAG_KEY} = <profile>.")
+        print(f"No resource in this Region carries the tag {TAG_KEY}, or {VOLUME_TAG_KEY} for a volume on its own. "
+              f"Tag what you want protected: {TAG_KEY} = <profile>.")
         return
     for r in records:
         print(f"{r['state']:12} {r['kind']:13} {r['name']:32} {r['profile']:10} {r['last_backup'] or '-':20} {r['detail']}")

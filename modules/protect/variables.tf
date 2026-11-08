@@ -44,7 +44,7 @@ variable "mode" {
 
   validation {
     condition     = contains(["trial", "production"], var.mode)
-    error_message = "Set mode to \"trial\" (can be torn down; also for a proof of concept) or \"production\" (refuses destroy)."
+    error_message = "Set mode to \"trial\" (a test account, can be torn down) or \"production\" (refuses destroy)."
   }
 }
 
@@ -76,7 +76,7 @@ variable "archive_months" {
 
   validation {
     condition     = !contains(["rds", "aurora"], var.workload) || (var.archive_months != null ? var.archive_months >= 0 && floor(var.archive_months) == var.archive_months : false)
-    error_message = "Set archive_months in terraform.tfvars: 0 skips Archive, 1 shows it in a proof of concept, or the months your retention rule needs. Each archive copy bills while it's kept."
+    error_message = "Set archive_months in terraform.tfvars: 0 skips Archive, 1 shows it in a trial, or the months your retention rule needs. Each archive copy bills while it's kept."
   }
 }
 
