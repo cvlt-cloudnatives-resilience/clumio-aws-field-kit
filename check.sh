@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Checks this repository before every commit. Offline: it never calls AWS or Clumio.
+# It reads only what git would ship (tracked files, and new files that .gitignore doesn't exclude),
+# so your own terraform.tfvars, state and .terraform/ never fail it, and never leave your machine.
+# Runs on macOS's stock bash 3.2. Needs git, python3, Terraform 1.10+ and the Terraform registry.
+# The scans take seconds; the suites take a few minutes.
+#   Scans:
+#   1. shell scripts         every *.sh parses
+#   2. terraform fmt         every .tf is formatted
+#      evidence              every capture in proof/evidence matches its checksums
+#   3. no state or plans     by name, and by content (a renamed state file still holds "lineage")
+#   4. no credentials        AWS access keys, unredacted session tokens or secret keys, a Clumio token
+#   5. no account numbers    any 12-digit number outside the stand-ins below
+#   6. relative links        every relative link in a Markdown file points at a file that ships
+#   Suites, on a copy of what ships (never your .terraform, terraform.tfvars or state):
+#   8. step folders          each validates with its lock file; 1-connect's placeholders stop the plan
+#   9. module tests          each module, each step folder and the proof lab refuse what they must (mock providers)
+#  10. preview tests        what the security team sees matches the reviewed output exactly; each ending exits as it says
+#  11. tools tests           status.py and use_s3_state.py, against fake AWS and Clumio answers that filter as Clumio does
+#  12. self-test             tests/check_test.sh proves each scan passes and fails when it should
+# CHECK_SCANS_ONLY=1 runs the scans only. tests/check_test.sh sets it, so this never loops.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+FAILED=0
+# Each suite runs terraform init in a fresh copy. Without a shared plugin cache, every init downloads
+# the providers again, about 3 minutes each (measured 2026-10-28). The cache is local and ignored by git.
+# The copies are thrown away, so letting the cache stand in for their new lock files is safe here.
+export TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-$PWD/.terraform-plugin-cache}"
+export TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=true
+mkdir -p "$TF_PLUGIN_CACHE_DIR"
+pass() { printf 'PASS  %s\n' "$1"; }
+flunk() { printf 'FAIL  %s\n' "$1"; FAILED=1; }
+
+if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+  echo "FAIL  not a git repository: check.sh reads what git would ship. Run it inside the repo."
+  exit 1
+fi
+SHIPPED="$(mktemp)"
+COPIES="$(mktemp -d)"
+trap 'rm -rf "$SHIPPED" "$COPIES"' EXIT
+git ls-files -co --exclude-standard -z > "$SHIPPED"
+
+# 1. Shell scripts parse, and they and status.py can run (the chapters call them directly).
+BAD=""
+while IFS= read -r -d '' file; do
+  case "$file" in
+    *.sh) { bash -n "$file" 2> /dev/null && [ -x "$file" ]; } || BAD="$BAD $file" ;;
+    */status.py) [ -x "$file" ] || BAD="$BAD $file" ;;
+  esac
+done < "$SHIPPED"
+[ -z "$BAD" ] && pass "shell scripts parse and are executable" \
+  || flunk "shell scripts parse and are executable:$BAD (run: bash -n <file>; chmod +x <file>)"
+
+# 2b. Evidence is unchanged since capture: every folder matches its _sha256.txt.
+if [ -x proof/verify-evidence.sh ]; then
+  proof/verify-evidence.sh > /dev/null 2>&1 && pass "evidence unchanged since capture" \
+    || flunk "evidence unchanged since capture (run proof/verify-evidence.sh to see which file)"
+fi
+
+# 2. Terraform files that ship are formatted. File by file: checking a folder would also read your
+# own ignored terraform.tfvars, which never ships.
+TF_FILES="$(tr '\0' '\n' < "$SHIPPED" | grep -E '\.(tf|tfvars|tftest\.hcl)$' || true)"
+if [ -z "$TF_FILES" ]; then
+  pass "terraform fmt (no .tf files yet)"
+else
+  BAD=""
+  for file in $TF_FILES; do terraform fmt -check "$file" > /dev/null 2>&1 || BAD="$BAD $file"; done
+  [ -z "$BAD" ] && pass "terraform fmt" || flunk "terraform fmt:$BAD (run: terraform fmt <file>)"
+fi
+
+# 3 to 7 read file contents, so they share one Python pass. Each prints its own PASS or FAIL line.
+python3 - "$SHIPPED" << 'PY' || FAILED=1
+import os, re, sys
+
+# Stand-ins the docs may use for an AWS account. Anything else with 12 digits is treated as real.
+# 000000000000 is the tail of Clumio's Global unit ID, 00000000-0000-0000-0000-000000000000.
+# 137112412989 is Amazon's own account, the public owner of Amazon Linux images (in the EC2 evidence).
+STAND_INS = {"123456789012", "111111111111", "222222222222", "333333333333", "000000000000", "137112412989"}
+STATE_NAME = re.compile(r"(^|/)([^/]*\.tfstate(\.[^/]*)?|tfplan|[^/]*\.tfplan)$")
+ACCESS_KEY = re.compile(r"\b(?:AKIA|ASIA)(?!X{16}\b)[A-Z0-9]{16}\b")  # ASIAXXXXXXXXXXXXXXXX is the evidence's masked form
+SECRET_FIELD = re.compile(r'"(?:sessionToken|SessionToken|secretAccessKey|SecretAccessKey)"\s*:\s*"(?!REDACTED")[^"]+"')
+# Clumio tokens are JWTs (eyJ...), so a token is caught however it's wrapped: quoted, in JSON, or
+# after Bearer. A plain assignment of anything long is caught too.
+CLUMIO_TOKEN = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.|CLUMIO_API_TOKEN[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9._-]{20,}")
+# Twelve digits on their own. A UUID's last group can be all digits (a KMS key ID): skip only that,
+# so an account inside a name such as orders-<account>-us-west-2 is still caught.
+ACCOUNT = re.compile(r"(?<![0-9A-Za-z])(?<![0-9a-fA-F]{4}-)\d{12}(?![0-9A-Za-z])")
+LOCK_HASH = re.compile(r'^\s*"(?:h1|zh):')
+LINK = re.compile(r"\]\((?!https?://|mailto:|#)([^)#\s]+)")
+
+shipped = [p for p in open(sys.argv[1], "rb").read().decode().split("\0") if p]
+shipped_set = set(shipped)
+findings = {"no state or plan files": [], "no credentials": [], "no account numbers": [], "relative links resolve": []}
+
+def is_shipped(path):
+    """A link target ships if it is a shipped file, or a folder holding one."""
+    path = os.path.normpath(path)
+    return path in shipped_set or any(p.startswith(path + "/") for p in shipped)
+
+for path in shipped:
+    if STATE_NAME.search(path):
+        findings["no state or plan files"].append(f"{path}: a state or plan file")
+        continue
+    try:
+        text = open(path, "rb").read().decode("utf-8")
+    except (UnicodeDecodeError, OSError):
+        continue  # Images and other binaries: nothing here can hold text secrets we can read.
+    if path == "check.sh":
+        continue  # This file holds the patterns and stand-ins it looks for, and has no Markdown links.
+    if '"lineage"' in text and '"terraform_version"' in text:
+        findings["no state or plan files"].append(f"{path}: Terraform state under another name")
+    if ACCESS_KEY.search(text) or SECRET_FIELD.search(text) or CLUMIO_TOKEN.search(text):
+        findings["no credentials"].append(f"{path}: an access key, secret, session token or Clumio token")
+    for line in text.splitlines():
+        if path.endswith(".terraform.lock.hcl") and LOCK_HASH.match(line):
+            continue  # Provider hashes are long hex runs, not account numbers.
+        for number in ACCOUNT.findall(line):
+            if number not in STAND_INS:
+                findings["no account numbers"].append(f"{path}: 12-digit number {number[:2]}********** (use 123456789012)")
+    if path.endswith(".md"):
+        for target in LINK.findall(text):
+            if not is_shipped(os.path.join(os.path.dirname(path), target)):
+                findings["relative links resolve"].append(f"{path}: broken link {target}")
+
+failed = False
+for check, found in findings.items():
+    if found:
+        failed = True
+        print(f"FAIL  {check}")
+        for line in sorted(set(found))[:20]:
+            print(f"        {line}")
+    else:
+        print(f"PASS  {check}")
+sys.exit(1 if failed else 0)
+PY
+
+if [ "${CHECK_SCANS_ONLY:-0}" = 1 ]; then
+  echo "SKIP  suites and self-test (CHECK_SCANS_ONLY=1)"
+  [ "$FAILED" = 0 ] && echo "ALL CHECKS PASS" || { echo "CHECKS FAILED"; exit 1; }
+  exit 0
+fi
+
+# The suites run on a copy of what ships, so local working files never change a result.
+xargs -0 tar -cf - < "$SHIPPED" | tar -xf - -C "$COPIES"
+
+# 8. Each step folder validates with its committed lock file, and 1-connect's shipped placeholders stop
+# its plan before any provider is reached. (A 2-protect- folder reads 1-connect's state first; its
+# placeholders are refused in modules/protect, which suite 9 tests.)
+BAD=""
+for folder in 1-connect 2-protect-s3 2-protect-rds 2-protect-aurora 2-protect-ec2 2-protect-ebs; do
+  (cd "$COPIES/$folder" && terraform init -backend=false -input=false -lockfile=readonly > /dev/null 2>&1 \
+    && terraform validate -no-color > /dev/null 2>&1) || BAD="$BAD $folder"
+done
+[ -z "$BAD" ] && pass "step folders: terraform validate" \
+  || flunk "step folders: terraform init or validate:$BAD (lock file out of date? run them in that folder to see why)"
+out="$(cd "$COPIES/1-connect" && cp settings.example terraform.tfvars && terraform plan -input=false -no-color 2>&1 || true)"
+MISSING=""
+for setting in account_id region organizational_unit mode; do
+  grep -q "Set $setting in terraform.tfvars" <<< "$out" || MISSING="$MISSING $setting"
+done
+[ -z "$MISSING" ] && pass "1-connect: the shipped placeholders stop the plan" \
+  || flunk "1-connect: these placeholders did not stop the plan:$MISSING"
+
+# 9. Each module refuses what it must, with mock providers.
+for module in modules/connection modules/connection/iam modules/protect proof/lab 1-connect 2-protect-s3 2-protect-rds 2-protect-aurora 2-protect-ec2 2-protect-ebs; do
+  (cd "$COPIES/$module" && terraform init -backend=false -input=false > /dev/null 2>&1 && terraform test -no-color > /dev/null 2>&1) \
+    && pass "$module: tests" || flunk "$module: tests (run terraform test in $module to see why)"
+done
+
+# 10. The preview renders exactly what the security team reviewed, and exits as each ending says.
+"$COPIES/0-check/preview/test/test.sh" > /dev/null 2>&1 && pass "0-check/preview: tests" \
+  || flunk "0-check/preview: tests (run 0-check/preview/test/test.sh to see which)"
+
+# 11. status.py and use_s3_state.py, against fake AWS and Clumio answers.
+(cd "$COPIES/tools" && python3 -W error -m unittest discover -s tests > /dev/null 2>&1) && pass "tools: tests" \
+  || flunk "tools: tests (run: python3 -m unittest discover -s tests, in tools/)"
+
+# 11c. The evidence capture masks the account and unit, and writes a manifest shasum verifies.
+(cd "$COPIES/proof" && python3 -W error -m unittest discover -s tests > /dev/null 2>&1) && pass "proof/capture.py: tests" \
+  || flunk "proof/capture.py: tests (run: python3 -m unittest discover -s tests, in proof/)"
+
+# 12. The scans above, proven against cases that must pass and must fail.
+tests/check_test.sh > /dev/null 2>&1 && pass "self-test: tests/check_test.sh" \
+  || flunk "self-test: tests/check_test.sh (run it to see which case)"
+
+[ "$FAILED" = 0 ] && echo "ALL CHECKS PASS" || { echo "CHECKS FAILED"; exit 1; }

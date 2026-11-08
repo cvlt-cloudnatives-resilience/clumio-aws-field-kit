@@ -1,0 +1,51 @@
+# Connects one AWS account and Region to Clumio: the connection and Clumio's IAM. Every guard lives
+# here. 1-connect/ calls this module.
+# The caller configures both providers. The Clumio provider's organizational unit decides which
+# unit the connection, and so the account's resources, belong to.
+
+data "aws_caller_identity" "signed_in" {}
+data "aws_region" "provider" {}
+
+resource "clumio_aws_connection" "this" {
+  account_native_id = var.account_id
+  aws_region        = var.region
+  description       = "Connected by Terraform (clumio-aws-field-kit)"
+
+  lifecycle {
+    # Clumio's IAM is created with the caller's AWS provider. Wrong account or Region there, and the
+    # roles land where Clumio will never look, or in another team's account.
+    precondition {
+      condition     = data.aws_caller_identity.signed_in.account_id == var.account_id
+      error_message = "You're signed in to AWS account ${data.aws_caller_identity.signed_in.account_id}, but account_id is ${var.account_id}. Sign in to ${var.account_id}, then plan again."
+    }
+    precondition {
+      condition     = data.aws_region.provider.region == var.region
+      error_message = "The AWS provider uses Region ${data.aws_region.provider.region}, but region is ${var.region}. Set the provider's region to ${var.region}."
+    }
+  }
+}
+
+module "iam" {
+  source     = "./iam"
+  connection = clumio_aws_connection.this
+
+  iam_prefix               = var.iam_prefix
+  iam_path                 = var.iam_path
+  workloads                = var.workloads
+  role_tags                = var.role_tags
+  permissions_boundary_arn = var.permissions_boundary_arn
+  pass_role_deny_list      = var.pass_role_deny_list
+}
+
+# Production only. Terraform refuses any plan that destroys this, so in production it refuses
+# `terraform destroy`, a switch to trial (count goes to 0), and a new account or Region (replace).
+# A literal prevent_destroy on the connection couldn't tell trial from production.
+resource "terraform_data" "production_guard" {
+  count            = var.mode == "production" ? 1 : 0
+  triggers_replace = [var.account_id, var.region]
+  depends_on       = [module.iam]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
