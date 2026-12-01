@@ -112,8 +112,13 @@ def join(env, run, ask):
         print(NO_CODENAME)
         return 1
     values = {}
-    for key, variable, question in JOIN_VALUES:
-        values[key] = env.get(variable) or ask(f"{question} ({variable}): ").strip()
+    try:
+        for key, variable, question in JOIN_VALUES:
+            values[key] = env.get(variable) or ask(f"{question} ({variable}): ").strip()
+    except EOFError:
+        print("\nREFUSED: no terminal to ask in. Run tools/kit.py join in the terminal, or export "
+              + ", ".join(variable for _, variable, _ in JOIN_VALUES) + " first. Nothing was written.")
+        return 1
     problems = [f'{key} is "{values[key]}": set it to {meaning}'
                 for key, (shape, meaning) in SETTING_SHAPES.items() if not re.match(shape, values[key])]
     if problems:
@@ -146,8 +151,12 @@ def aws_login(env, ask):
     """The facilitator's temporary credentials, saved as the workshop profile that mise.workshop.toml names.
     They go to AWS's own credentials file, readable only by you, never to this repository."""
     keys = ("aws_access_key_id", "aws_secret_access_key", "aws_session_token")
-    answers = [ask("AWS access key ID: ").strip(), ask("AWS secret access key (hidden): ", secret=True).strip(),
-               ask("AWS session token (hidden): ", secret=True).strip()]
+    try:
+        answers = [ask("AWS access key ID: ").strip(), ask("AWS secret access key (hidden): ", secret=True).strip(),
+                   ask("AWS session token (hidden): ", secret=True).strip()]
+    except EOFError:
+        print("\nREFUSED: no terminal to ask in. Run tools/kit.py aws-login in the terminal. Nothing was written.")
+        return 1
     if not all(answers):
         print("REFUSED: all three values are needed. Nothing was written.")
         return 1

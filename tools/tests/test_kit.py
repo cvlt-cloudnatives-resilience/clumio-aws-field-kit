@@ -176,6 +176,16 @@ class Join(WithRoot):
         self.assertEqual(code, 0)
         self.assertEqual(self.read("1-connect/terraform.tfvars"), JOINED_SETTINGS)
 
+    def test_no_terminal_to_ask_says_how_and_writes_nothing(self):
+        def no_terminal(prompt, secret=False):
+            raise EOFError()
+        printed = io.StringIO()
+        with mock.patch.object(kit, "ROOT", self.root), contextlib.redirect_stdout(printed):
+            code = kit.main(["join"], env={"GITHUB_USER": "octocat"}, run=lambda c, f: 0, ask=no_terminal)
+        self.assertEqual(code, 1)
+        self.assertIn("KIT_ACCOUNT_ID", printed.getvalue())
+        self.assertFalse(os.path.exists(self.path("1-connect/terraform.tfvars")))
+
     def test_a_value_of_the_wrong_shape_is_refused_and_nothing_is_written(self):
         code, printed = self.run_kit("join", env=dict(FACILITATOR, GITHUB_USER="octocat", KIT_ACCOUNT_ID="12345"))
         self.assertEqual(code, 1)
@@ -219,6 +229,17 @@ class AwsLogin(WithRoot):
         self.assertEqual(stat.S_IMODE(os.stat(credentials).st_mode), 0o600)
         self.assertNotIn("secret-example", printed)
         self.assertNotIn("token-example", printed)
+
+    def test_no_terminal_to_ask_writes_nothing(self):
+        def no_terminal(prompt, secret=False):
+            raise EOFError()
+        credentials = self.path("aws/credentials")
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = kit.main(["aws-login"], env={"AWS_SHARED_CREDENTIALS_FILE": credentials}, ask=no_terminal)
+        self.assertEqual(code, 1)
+        self.assertIn("terminal", printed.getvalue())
+        self.assertFalse(os.path.exists(credentials))
 
     def test_an_empty_answer_writes_nothing(self):
         credentials = self.path("aws/credentials")

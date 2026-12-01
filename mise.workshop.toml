@@ -14,9 +14,15 @@
 [env]
 KIT_SHARED_CONNECTION = "1" # tools/status.py and tools/kit.py: 1-connect is the facilitator's
 AWS_PROFILE = "workshop"     # where mise run aws-login saves your credentials
+# The workshop's connection, so join asks only for the account and the bucket. An exported value wins.
+KIT_REGION = "{{ get_env(name='KIT_REGION', default='ap-southeast-1') }}" # Singapore
+KIT_UNIT = "{{ get_env(name='KIT_UNIT', default='global') }}"
+KIT_MODE = "{{ get_env(name='KIT_MODE', default='trial') }}"
+AWS_REGION = "{{ get_env(name='KIT_REGION', default='ap-southeast-1') }}"
 
 [tasks.aws-login]
 description = "Save the temporary AWS credentials your facilitator gave you, as the profile workshop"
+raw = true # It asks in the terminal: mise passes the terminal's input only to a raw task.
 run = '''
 tools/kit.py aws-login || exit 1
 aws sts get-caller-identity --query Account --output text > /dev/null && echo "PASS  signed in to AWS" \
@@ -25,6 +31,7 @@ aws sts get-caller-identity --query Account --output text > /dev/null && echo "P
 
 [tasks.join]
 description = "Join the facilitator's connection: KIT_ACCOUNT_ID, KIT_REGION, KIT_UNIT, KIT_MODE, KIT_STATE_BUCKET, or asked"
+raw = true # It asks in the terminal, as aws-login does.
 run = "tools/kit.py join"
 
 [tasks.settings]
