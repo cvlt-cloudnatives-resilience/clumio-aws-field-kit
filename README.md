@@ -88,7 +88,7 @@ You tag a resource. A Clumio rule matches the tag. The policy decides what Clumi
 | What | Detail |
 |---|---|
 | People | Someone who may create IAM roles in the account. A security reviewer for the IAM preview. A Clumio administrator for the API token and the organizational unit |
-| Tools | Terraform 1.10 or later, the AWS CLI v2, Python 3.9 or later. macOS or Linux; on Windows, WSL |
+| Tools | Terraform 1.10 or later, the AWS CLI v2, Python 3.9 or later. macOS or Linux; on Windows, WSL. With [mise](https://mise.jdx.dev), `mise install` sets up the tested versions, and `mise.toml` lists tasks for each step. For a workshop in GitHub Codespaces: [Workshop](docs/workshop.md) |
 | Decide | The account and Region. The Clumio organizational unit. `mode`: `trial` for a test account. `workloads`: only what you'll test, so Clumio gets no more IAM than that. What to tag, and the profile name, such as `gold`. How long to keep copies |
 | Check | Each database's PITR window: set `pitr_retention_days` at least that long. One free Clumio rule slot per RDS, Aurora, EC2 or EBS folder: preflight counts them. Outbound HTTPS to the Terraform registry and your Clumio API URL. Your SCPs and data-perimeter rules: preflight can't test them, so ask your cloud security team whether they allow Clumio's cross-account roles |
 | Time | About a dozen commands, in two sittings: steps 0 to 1.1 before your security team's review, 1.2 onward after it. In the lab, first copies came within minutes for S3, and within an hour for every other resource. Allow up to a day |

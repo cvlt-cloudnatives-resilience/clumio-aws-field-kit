@@ -13,14 +13,18 @@ This repository sets Clumio up on AWS with Terraform: it connects an AWS account
 | `1-connect/` | Step 1: the connection and Clumio's IAM, one state. Its `terraform.tfvars` holds the account, Region, unit, mode and workloads for every step |
 | `2-protect-s3/`, `-rds/`, `-aurora/`, `-ec2/`, `-ebs/` | Step 2: one Clumio policy per workload, one state each. Each reads the account, Region, unit and mode from `1-connect`'s state |
 | `3-prove/` | Step 3: who protects each resource, a restore, and the evidence |
-| `tools/use_s3_state.py` | For production: points a fresh clone's Terraform state at the person's S3 bucket. The person names the bucket |
-| `tools/status.py` | Read-only checks: preflight, who protects each tagged resource (the kit's policies found by name in Clumio), whether teardown is safe, and the evidence report |
+| `tools/use_s3_state.py` | For production: points a fresh clone's Terraform state at the person's S3 bucket. The person names the bucket. `--workshop <codename>` keeps a participant's state under their codename, on the facilitator's connection |
+| `tools/status.py` | Read-only checks: preflight, who protects each tagged resource (the kit's policies found by name in Clumio), whether teardown is safe, and the evidence report. `--profile` and `--shared-connection` narrow it for a workshop |
+| `tools/kit.py` | What the mise tasks call: a target's folder, the workshop codename and profile, workshop settings, joining a shared connection, and saving temporary AWS credentials |
+| `mise.toml`, `mise.workshop.toml` | Optional: pinned tools, and tasks that run the README's commands. The workshop file adds the shared connection, loaded when `MISE_ENV=workshop` |
+| `.devcontainer/` | The workshop's Codespace: mise, the tools, and every folder initialised |
 | `modules/connection/` | The code behind `1-connect`: the connection, Clumio's IAM (`iam/`), and every guard |
 | `modules/protect/` | The code behind each `2-protect-` folder: one workload's policy, selected by tag, with the PITR and production guards |
 | `README.md` | The entry point: why, what you'll see, how it works, what's safe, what to prepare, and the run as tables of steps with STOP points, through to taking a trial down |
 | `docs/keys.md` | Does Clumio need our keys? What was shown, the evidence, what a restore needs |
 | `docs/production.md` | Going live from a fresh clone, with state in S3, which guards come with it, and retiring it |
 | `docs/operate.md` | Errors and what to do, reading `tools/status.py`, and how the kit behaves |
+| `docs/workshop.md` | The workshop in Codespaces: the participant's steps on a facilitator's connection, and the facilitator's |
 | `proof/` | Evidence: the lab (test data under AWS-managed and customer-managed keys), the capture and checksum tools, and every saved capture. `proof/README.md` says how to run it |
 | `check.sh` | Offline checks of this repository. Ends with `ALL CHECKS PASS` |
 | `tests/check_test.sh` | Proves each scan in `check.sh` passes and fails when it should |
@@ -36,6 +40,7 @@ This repository sets Clumio up on AWS with Terraform: it connects an AWS account
 6. **Never change `account_id`, `region` or `organizational_unit` in an applied `1-connect/`.** For another target, use a fresh clone of the repository, never a copy of this one: a copy carries this target's state, and its plan would destroy this connection.
 7. **Removing the connection ends protection.** Before teardown, tell the person to restore anything they want to keep. Teardown follows [Take a trial down](README.md#take-a-trial-down): `tools/status.py --teardown` first, then a saved destroy plan the person has read. Production refuses it. Never tear down while the check says a backup runs.
 8. **The person does the console steps:** the Clumio console, the AWS sign-in, and creating the token.
+9. **With mise, the same rules.** `mise run apply` asks before it applies: never pass `--yes` or set `MISE_YES`, never run `mise env` or `mise set` (they print values), and in a workshop never plan or apply `connect`: it's the facilitator's.
 
 ## Read every result the same way
 

@@ -1,0 +1,37 @@
+# The workshop, on top of mise.toml. Loaded when MISE_ENV=workshop, which .devcontainer/devcontainer.json sets.
+# Your facilitator connected one AWS account and Region (1-connect) and keeps its state in an S3 bucket.
+# You skip step 1, protect any workload under your own profile, gold-<your GitHub user>, and prove it.
+# docs/workshop.md walks through it.
+#
+#   mise run aws-login             the temporary AWS credentials your facilitator gave you
+#   mise run join                  the shared connection, and your state under workshop/<you>/ in the bucket
+#   mise run settings <workload>   terraform.tfvars for s3, rds, aurora, ec2, ebs or lab, with your profile
+#   mise run whoami                your codename and profile
+#
+# Then the tasks in mise.toml: plan, apply, status, report, plan-destroy, teardown-check. status, report
+# and teardown-check look only at your profile, and plan and apply refuse connect: it's your facilitator's.
+
+[env]
+KIT_SHARED_CONNECTION = "1" # tools/status.py and tools/kit.py: 1-connect is the facilitator's
+AWS_PROFILE = "workshop"     # where mise run aws-login saves your credentials
+
+[tasks.aws-login]
+description = "Save the temporary AWS credentials your facilitator gave you, as the profile workshop"
+run = '''
+tools/kit.py aws-login || exit 1
+aws sts get-caller-identity --query Account --output text > /dev/null && echo "PASS  signed in to AWS" \
+  || echo "FAIL  AWS didn't accept them: check each value with your facilitator, then run mise run aws-login again"
+'''
+
+[tasks.join]
+description = "Join the facilitator's connection: KIT_ACCOUNT_ID, KIT_REGION, KIT_UNIT, KIT_MODE, KIT_STATE_BUCKET, or asked"
+run = "tools/kit.py join"
+
+[tasks.settings]
+description = "Write a workload's terraform.tfvars from its settings.example, with your profile"
+usage = 'arg "<target>" help="s3, rds, aurora, ec2, ebs or lab" { choices "s3" "rds" "aurora" "ec2" "ebs" "lab" }'
+run = 'tools/kit.py settings "$usage_target"'
+
+[tasks.whoami]
+description = "Your codename and profile"
+run = 'echo "codename $(tools/kit.py codename), profile $(tools/kit.py profile)"'

@@ -1,0 +1,30 @@
+{
+  "name": "Clumio AWS Field Kit workshop",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers-extra/features/mise:1": {}
+  },
+  "remoteEnv": {
+    "MISE_ENV": "workshop",
+    "PATH": "/home/vscode/.local/share/mise/shims:${containerEnv:PATH}"
+  },
+  "onCreateCommand": "mise trust --all && mise install",
+  "updateContentCommand": "mise run init",
+  "postCreateCommand": "mise run whoami && echo 'Next: mise run aws-login, then mise run join. The steps: docs/workshop.md'",
+  "secrets": {
+    "CLUMIO_API_TOKEN": {
+      "description": "Your own Clumio API token: Clumio console, Administration, Access management, API tokens. Never share it."
+    },
+    "CLUMIO_API_BASE_URL": {
+      "description": "Your Clumio portal's API URL, such as https://us-west-2.api.clumio.com (0-check/README.md lists them)."
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["hverlin.mise-vscode", "hashicorp.terraform"]
+    },
+    "codespaces": {
+      "openFiles": ["docs/workshop.md"]
+    }
+  }
+}

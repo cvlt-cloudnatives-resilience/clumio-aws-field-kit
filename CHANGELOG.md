@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A workshop in GitHub Codespaces: [Workshop](docs/workshop.md). A facilitator connects one account; each participant protects any workload under `gold-<GitHub user>`, with their state in the workshop's bucket. Tested offline only.
+- Optional mise: `mise.toml` pins Terraform 1.17.2, the AWS CLI 2.42.7 and Python 3.9, and runs each step's command. Every folder shares one provider cache.
+- `tools/status.py --profile` and `--shared-connection`. `tools/use_s3_state.py --workshop <codename>`. `tools/kit.py`, for the tasks.
+- `check.sh` refuses an unattended apply in mise's files or the Codespace, and a `devcontainer.json` that isn't JSON.
+
 ## v1.0.1 (2026-11-08)
 
 - Wording only. Error messages say "trial" where they said "proof of concept", as the settings do. `tools/status.py` names the volume tag, `clumio-volume-profile`, when it finds nothing tagged.

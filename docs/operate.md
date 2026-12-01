@@ -24,6 +24,8 @@ Start with `tools/status.py --preflight`: it checks your setup and says what to 
 | *error_code 320 … already exists* | An apply was cut off after Clumio created an object. Run `terraform import <address> <ID from the Clumio console>`, then plan again. The address is the resource the error names, such as `module.protect.clumio_policy.this`. |
 | *Instance cannot be destroyed* | `mode = "production"`: the production guard refuses a destroy, a switch to trial, or a new account or Region. That's on purpose. For another account or Region, use a fresh clone of the repository, as [1-connect](../1-connect/README.md) says. |
 | *error_code 367*, during a teardown | Connection delete is off for your Clumio tenant. Clumio support can turn it on. |
+| *REFUSED: this workshop uses your facilitator's connection* | In a workshop, `1-connect` is the facilitator's. Plan and apply a `2-protect-` target or `lab` instead ([Workshop](workshop.md)). |
+| *a shared connection needs your profile: no codename* | `tools/status.py` on a shared connection looks only at your profile, `gold-<codename>`, and found no codename. In a Codespace it comes from `GITHUB_USER`. Elsewhere, pass `--profile gold-<you>`, or export `KIT_CODENAME`. |
 | *BLOCKED* from `tools/status.py --teardown`, and a task stays `queued` | Teardown waits for every task on these resources. Wait and run the check again. To stop a queued task, ask Clumio support. |
 | Anything else | Run again with `TF_LOG=DEBUG TF_LOG_PATH=./tf-debug.log`. The log can hold secrets: check it before you share it. |
 
