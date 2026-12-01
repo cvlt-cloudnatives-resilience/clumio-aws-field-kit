@@ -12,6 +12,11 @@
                                   the evidence for sign-off: a JSON file and an HTML page from one read,
                                   with a verdict: PROVEN, UNFINISHED or UNKNOWN
 
+In a workshop, add --shared-connection (or KIT_SHARED_CONNECTION=1): 1-connect is the facilitator's, so it's
+never yours to tear down. --profile <name> (or KIT_PROFILE) looks only at that profile's resources and
+policies, so another participant's backups never block your teardown or your proof. On a shared connection
+with no profile named, it's gold-<codename>, from tools/kit.py.
+
 Every line names the state and what to do next. Exit codes: 0 nothing to do; 1 a person must act;
 2 AWS or Clumio couldn't be read, so nothing is assumed. The account, Region, unit and mode come from
 1-connect/terraform.tfvars; the kit's policies are found by name in Clumio. Clumio credentials come
@@ -71,6 +76,8 @@ class World:
     applied_folders: Optional[Callable[[], list]] = None  # the 1-connect and 2-protect- folders whose state holds resources
     connect_resources: Optional[Callable[[], Optional[list]]] = None  # what 1-connect's state holds; None when it can't be read
     pending_rule_folders: Optional[Callable[[], list]] = None  # 2-protect- folders with settings whose rule isn't applied yet
+    profile: Optional[str] = None  # only this profile's resources and policies; None for every profile
+    shared_connection: bool = False  # 1-connect is a facilitator's: never this person's to change or tear down
 
 
 # --- Preflight -----------------------------------------------------------------------------------
@@ -237,6 +244,8 @@ def check_connection(world, account, region, unit_id):
     """PASS when nothing is connected yet, or 1-connect made this healthy connection in this unit; anything
     else is a FAIL. 1-connect's state decides whose it is, so nobody has to judge a NOTE."""
     status, body = world.clumio_get(f"/connections/aws/{account}_{region}")
+    if world.shared_connection:
+        return check_shared_connection(status, body, account, region, unit_id)
     if status == 404:
         return "PASS", "connection", f"{account}/{region} isn't connected yet"
     if status != 200:
@@ -256,6 +265,22 @@ def check_connection(world, account, region, unit_id):
     if problem:
         return "FAIL", "connection", problem
     return "PASS", "connection", f"{account}/{region} is connected by 1-connect, in this unit"
+
+
+def check_shared_connection(status, body, account, region, unit_id):
+    """A workshop: the facilitator's connection must be there, healthy, in the unit. Never this person's to make."""
+    if status == 404:
+        return ("FAIL", "connection", f"{account}/{region} isn't connected. Your facilitator connects it: ask them, "
+                "and check the account and Region you joined with.")
+    if status != 200:
+        return "FAIL", "connection", f"Clumio answered HTTP {status} for the connection. Try again."
+    if unit_id and body.get("organizational_unit_id") != unit_id:
+        return ("FAIL", "connection", f"{account}/{region} is connected in unit {body.get('organizational_unit_id')}, not {unit_id}. "
+                "Ask your facilitator which unit you joined.")
+    problem = connection_problem(body, account, region)
+    if problem:
+        return "FAIL", "connection", problem + " Tell your facilitator."
+    return "PASS", "connection", f"{account}/{region} is connected by your facilitator, in this unit"
 
 
 def exit_code(results):
@@ -294,6 +319,7 @@ def coverage(world):
         raise NothingApplied()
     profiles = kit_profiles(world, kit)
     items, context = tagged(world, kit["region"])
+    items = [item for item in items if world.profile is None or item[2] == world.profile]
     records = [settings_problem(item, profiles, context) or check_in_clumio(world, kit, profiles, item) for item in items]
     return records, check_connection_unit(world, kit)
 
@@ -322,6 +348,8 @@ def kit_profiles(world, kit):
         found = pattern.match(group.get("name") or "")
         if found and found.group(2) == "s3" and not group.get("is_deleted"):
             profiles.setdefault(found.group(1), {})["s3_group"] = group["id"]
+    if world.profile is not None:
+        return {world.profile: profiles.get(world.profile, {})}
     return profiles
 
 
@@ -525,6 +553,8 @@ def check_connection_unit(world, kit):
     if status_code == 200:
         return ("FAIL", "connection", f"{kit['account_id']}/{kit['region']} is connected in unit {body.get('organizational_unit_id')}, "
                 f"not {kit['organizational_unit_id']}, so these profiles' rules can't match it. Set organizational_unit to the connection's unit.")
+    if status_code == 404 and world.shared_connection:
+        return "FAIL", "connection", f"{kit['account_id']}/{kit['region']} isn't connected. Your facilitator connects it: ask them."
     if status_code == 404:
         return "FAIL", "connection", f"{kit['account_id']}/{kit['region']} isn't connected. Plan and apply 1-connect (1-connect/README.md)."
     return "UNKNOWN", "connection", f"Clumio answered HTTP {status_code} for the connection. Run again."
@@ -633,10 +663,13 @@ def teardown(world):
     lines = [f"{name}: PITR window {databases[name]['pitr']} days now. It stays after teardown: set back the window you noted, if you need to."
              for kind, name in ours if kind.startswith("rds") and name in databases]
     applied = world.applied_folders()
+    if world.shared_connection:  # The facilitator's: their teardown, never this person's.
+        applied = [folder for folder in applied if folder != "1-connect"]
     if applied:
         protect = [folder for folder in applied if folder != "1-connect"]
-        lines.append("Still applied: " + ", ".join(protect + (["1-connect"] if "1-connect" in applied else []))
-                     + ". Destroy each 2-protect- folder first, 1-connect last (README.md, Take a trial down).")
+        order = ("Destroy each one, and leave 1-connect to your facilitator (docs/workshop.md)." if world.shared_connection
+                 else "Destroy each 2-protect- folder first, 1-connect last (README.md, Take a trial down).")
+        lines.append("Still applied: " + ", ".join(protect + (["1-connect"] if "1-connect" in applied else [])) + ". " + order)
     if "1-connect" in applied:
         lines.append("Removing the connection ends protection, so restore anything you want to keep first.")
     return "READY", lines
@@ -717,8 +750,13 @@ def policy_terms(world, kit):
         raise ClumioUnavailable("Clumio didn't list this unit's policies in full, so their terms can't be shown. Run again.")
     return [{"policy": policy["name"], "copy": COPY_NAMES.get(operation.get("type"), operation.get("type")),
              "every": span(sla.get("rpo_frequency")), "kept_for": span(sla.get("retention_duration"))}
-            for policy in policies if pattern.match(policy.get("name") or "")
+            for policy in policies if mine(pattern.match(policy.get("name") or ""), world.profile)
             for operation in policy.get("operations") or [] for sla in operation.get("slas") or []]
+
+
+def mine(found, profile):
+    """A kit name match that belongs to the profile looked at, or to any profile when none is named."""
+    return bool(found) and (profile is None or found.group(1) == profile)
 
 
 def recovery_target(minutes, restore):
@@ -849,6 +887,26 @@ def print_results(results):
 
 # --- The real world ------------------------------------------------------------------------------
 
+PROFILE_SHAPE = r"^[a-z0-9][a-z0-9-]{0,29}$"  # modules/protect's rule for a profile name
+SCOPE = {"profile": None, "shared_connection": False}  # set once, by main
+
+
+def scope(profile, shared, env):
+    """(profile, shared connection, problem): the flags first, then KIT_PROFILE and KIT_SHARED_CONNECTION. On
+    a shared connection with no profile named, the workshop's own, from tools/kit.py. problem is None when fine."""
+    shared = shared or env.get("KIT_SHARED_CONNECTION") == "1"
+    profile = profile or env.get("KIT_PROFILE") or None
+    if profile is None and shared:
+        import kit  # Only here: kit.py imports this file.
+        profile = kit.profile(env) or None
+        if profile is None:
+            return None, shared, ("a shared connection needs your profile: no codename. In a Codespace it comes from "
+                                  "GITHUB_USER; elsewhere, pass --profile gold-<you>.")
+    if profile is not None and not re.match(PROFILE_SHAPE, profile):
+        return None, shared, f"{profile!r} isn't a profile name: 1 to 30 lowercase letters, digits or dashes."
+    return profile, shared, None
+
+
 def real_world():
     settings_path = os.path.join(CONNECT, "terraform.tfvars")
     return World(
@@ -866,6 +924,8 @@ def real_world():
         applied_folders=applied_folders,
         connect_resources=lambda: folder_resources("1-connect"),
         pending_rule_folders=pending_rule_folders,
+        profile=SCOPE["profile"],
+        shared_connection=SCOPE["shared_connection"],
     )
 
 
@@ -1070,10 +1130,19 @@ def main():
     parser.add_argument("--restore-task", help="with --report: the restore's task ID, from Clumio's Tasks page")
     parser.add_argument("--recovery-target-minutes", type=int, help="with --report and --restore-task: your target, shown as MET or MISSED")
     parser.add_argument("--json", action="store_true", help="coverage as JSON, for machines")
+    parser.add_argument("--profile", help="only this profile's resources and policies (or KIT_PROFILE)")
+    parser.add_argument("--shared-connection", action="store_true",
+                        help="1-connect is a facilitator's, in a workshop (or KIT_SHARED_CONNECTION=1)")
     args = parser.parse_args()
     problem = report_problem(args.report, args.json, args.restore_task, args.recovery_target_minutes)
     if problem:
         parser.error(problem)
+    SCOPE["profile"], SCOPE["shared_connection"], problem = scope(args.profile, args.shared_connection, os.environ)
+    if problem:
+        parser.error(problem)
+    if (SCOPE["profile"] or SCOPE["shared_connection"]) and not args.json:
+        print(f"Looking at profile {SCOPE['profile'] or 'every profile'}"
+              + (", on your facilitator's connection." if SCOPE["shared_connection"] else "."))
     if not args.preflight and not (os.environ.get("CLUMIO_API_TOKEN") and os.environ.get("CLUMIO_API_BASE_URL")):
         print("Export your Clumio details first (0-check/README.md): export CLUMIO_API_BASE_URL=<your API URL>, "
               "then read -rs CLUMIO_API_TOKEN && export CLUMIO_API_TOKEN")

@@ -147,5 +147,34 @@ class UseS3State(unittest.TestCase):
         self.assertIn("use_s3_state.py <bucket>", printed)
 
 
+class Workshop(UseS3State):
+    """--workshop <codename>: the facilitator's connection, each participant's own state under their codename."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.root, "proof", "lab"))
+
+    def test_each_folder_of_the_participant_gets_a_key_under_the_codename(self):
+        code, _ = self.run_tool("acme-tfstate", "--workshop", "octocat")
+        self.assertEqual(code, 0)
+        def workshop(folder):
+            return BACKEND.replace("/1-connect/", f"/workshop/octocat/{folder}/")
+        self.assertEqual(self.read("2-protect-s3/backend.tf"), workshop("2-protect-s3"))
+        self.assertEqual(self.read("2-protect-rds/backend.tf"), workshop("2-protect-rds"))
+        self.assertEqual(self.read("proof/lab/backend.tf"), workshop("proof-lab"))
+
+    def test_the_connection_stays_the_facilitators(self):
+        self.run_tool("acme-tfstate", "--workshop", "octocat")
+        self.assertFalse(self.exists("1-connect/backend.tf"))
+        self.assertEqual(self.read("2-protect-s3/connect-state.auto.tfvars"), CONNECT_STATE)
+        self.assertFalse(self.exists("proof/lab/connect-state.auto.tfvars"))
+
+    def test_a_codename_a_key_cant_hold_is_refused(self):
+        for codename in ("Octo", "a/b", "", "-x"):
+            code, _ = self.run_tool("acme-tfstate", "--workshop", codename)
+            self.assertEqual(code, 1, codename)
+        self.assertFalse(self.exists("2-protect-s3/backend.tf"))
+
+
 if __name__ == "__main__":
     unittest.main()
