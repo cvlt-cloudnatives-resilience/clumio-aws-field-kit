@@ -81,4 +81,18 @@ expect_result "a script that cannot run fails" fail "FAIL  shell scripts parse a
 expect_result "a broken relative link fails" fail "FAIL  relative links resolve" \
   "printf 'See [the guide](docs/missing.md).\n' > notes.md"
 
+# mise tasks and the Codespace run the steps for people: none of them may apply what nobody read.
+expect_result "an -auto-approve in a mise task fails" fail "FAIL  no unattended applies" \
+  "printf '\n[tasks.go]\nrun = \"terraform -chdir=1-connect apply -auto-approve\"\n' >> mise.toml"
+expect_result "an apply without the saved plan in a mise task fails" fail "FAIL  no unattended applies" \
+  "printf '\n[tasks.go]\nrun = \"terraform -chdir=1-connect apply\"\n' >> mise.toml"
+expect_result "a --yes in a mise task fails" fail "FAIL  no unattended applies" \
+  "printf '\n[tasks.go]\nrun = \"mise run apply s3 --yes\"\n' >> mise.toml"
+expect_result "allow_shorter_pitr in a mise overlay fails" fail "FAIL  no unattended applies" \
+  "printf '\n[env]\nTF_VAR_allow_shorter_pitr = \"true\"\n' >> mise.workshop.toml"
+expect_result "MISE_YES in the Codespace fails" fail "FAIL  no unattended applies" \
+  "mkdir -p .devcontainer && printf '{\"containerEnv\": {\"MISE_YES\": \"1\"}}\n' > .devcontainer/devcontainer.json"
+expect_result "a devcontainer.json that isn't JSON fails" fail "FAIL  devcontainer.json is JSON" \
+  "mkdir -p .devcontainer && printf '{\n  // a comment\n}\n' > .devcontainer/devcontainer.json"
+
 [ "$FAILED" = 0 ] && echo "check.sh tests: all $CASES cases pass" || { echo "check.sh tests: FAILED"; exit 1; }

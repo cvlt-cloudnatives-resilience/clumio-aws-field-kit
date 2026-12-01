@@ -12,6 +12,8 @@
 #   4. no credentials        AWS access keys, unredacted session tokens or secret keys, a Clumio token
 #   5. no account numbers    any 12-digit number outside the stand-ins below
 #   6. relative links        every relative link in a Markdown file points at a file that ships
+#   7. no unattended applies mise tasks and the Codespace never apply without the saved plan, skip a
+#                            confirm (--yes, MISE_YES) or set allow_shorter_pitr; devcontainer.json is JSON
 #   Suites, on a copy of what ships (never your .terraform, terraform.tfvars or state):
 #   8. step folders          each validates with its lock file; 1-connect's placeholders stop the plan
 #   9. module tests          each module, each step folder and the proof lab refuse what they must (mock providers)
@@ -71,7 +73,7 @@ fi
 
 # 3 to 7 read file contents, so they share one Python pass. Each prints its own PASS or FAIL line.
 python3 - "$SHIPPED" << 'PY' || FAILED=1
-import os, re, sys
+import json, os, re, sys
 
 # Stand-ins the docs may use for an AWS account. Anything else with 12 digits is treated as real.
 # 000000000000 is the tail of Clumio's Global unit ID, 00000000-0000-0000-0000-000000000000.
@@ -88,10 +90,15 @@ CLUMIO_TOKEN = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.|CLU
 ACCOUNT = re.compile(r"(?<![0-9A-Za-z])(?<![0-9a-fA-F]{4}-)\d{12}(?![0-9A-Za-z])")
 LOCK_HASH = re.compile(r'^\s*"(?:h1|zh):')
 LINK = re.compile(r"\]\((?!https?://|mailto:|#)([^)#\s]+)")
+# Files that run steps for people: mise's config and the Codespace. Their comments may name what's refused.
+RUNS_STEPS = re.compile(r"(^|/)mise(\.[\w-]+)?\.toml$|^\.devcontainer/")
+UNATTENDED = re.compile(r"-auto-approve|\bMISE_YES\b|(?<![\w-])--yes\b|allow_shorter_pitr")
+APPLY = re.compile(r"\bterraform\b.*\bapply\b")
 
 shipped = [p for p in open(sys.argv[1], "rb").read().decode().split("\0") if p]
 shipped_set = set(shipped)
-findings = {"no state or plan files": [], "no credentials": [], "no account numbers": [], "relative links resolve": []}
+findings = {"no state or plan files": [], "no credentials": [], "no account numbers": [], "relative links resolve": [],
+            "no unattended applies": [], "devcontainer.json is JSON": []}
 
 def is_shipped(path):
     """A link target ships if it is a shipped file, or a folder holding one."""
@@ -118,6 +125,17 @@ for path in shipped:
         for number in ACCOUNT.findall(line):
             if number not in STAND_INS:
                 findings["no account numbers"].append(f"{path}: 12-digit number {number[:2]}********** (use 123456789012)")
+    if RUNS_STEPS.search(path):
+        for line in text.splitlines():
+            if line.strip().startswith(("#", "//")):
+                continue
+            if UNATTENDED.search(line) or (APPLY.search(line) and "tfplan" not in line):
+                findings["no unattended applies"].append(f"{path}: {line.strip()[:80]} (apply only a saved plan the person read)")
+        if path.endswith(".json"):
+            try:
+                json.loads(text)
+            except ValueError as error:
+                findings["devcontainer.json is JSON"].append(f"{path}: {error} (no comments: check.sh parses it as JSON)")
     if path.endswith(".md"):
         for target in LINK.findall(text):
             if not is_shipped(os.path.join(os.path.dirname(path), target)):

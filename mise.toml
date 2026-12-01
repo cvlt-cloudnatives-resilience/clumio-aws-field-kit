@@ -1,0 +1,104 @@
+# Optional tools and tasks for this kit, with mise (https://mise.jdx.dev). Every task runs a command the
+# README shows, so the kit works the same without mise. The workshop adds mise.workshop.toml on top
+# (MISE_ENV=workshop, set by .devcontainer/devcontainer.json).
+#
+#   mise install                   the tools below, at these versions
+#   mise run init                  terraform init in every folder, from one shared plugin cache
+#   mise run preflight             tools/status.py --preflight
+#   mise run preview               0-check/preview/preview.sh
+#   mise run plan <target>         a saved plan, tfplan, in the target's folder. Read it before apply
+#   mise run plan-destroy <target> a saved plan to destroy what the target's folder made
+#   mise run show <target>         the saved plan again
+#   mise run apply <target>        terraform apply tfplan, after you confirm you read it
+#   mise run status                tools/status.py; add arguments after --, such as -- --json
+#   mise run report <task ID>      tools/status.py --report --restore-task <task ID> (and --recovery-target-minutes)
+#   mise run teardown-check        tools/status.py --teardown
+#   mise run check                 ./check.sh, offline
+#
+# <target> is connect, s3, rds, aurora, ec2, ebs or lab (proof/lab). Never pass --yes or set MISE_YES:
+# apply asks because a person must read the plan first (AGENTS.md, rule 1). check.sh refuses both here.
+min_version = "2026.10.0"
+redactions = ["CLUMIO_API_TOKEN", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"]
+
+[tools]
+terraform = "1.17.2" # The newest Clumio supports: its provider and IAM module set no ceiling. check.sh passed on it.
+aws-cli = "2.42.7"
+python = "3.9"       # The kit's floor, macOS's stock Python, so what passes here passes there.
+
+[env]
+# One copy of each provider for every folder: the first init downloads, the rest link (1.4s each, measured
+# 2026-11-15). The same folder check.sh uses. The committed lock files keep each folder's providers checked.
+TF_PLUGIN_CACHE_DIR = "{{config_root}}/.terraform-plugin-cache"
+
+[tasks.init]
+description = "terraform init in every folder, from the shared plugin cache"
+run = '''
+mkdir -p "$TF_PLUGIN_CACHE_DIR"
+for folder in 1-connect 2-protect-s3 2-protect-rds 2-protect-aurora 2-protect-ec2 2-protect-ebs proof/lab; do
+  terraform -chdir="$folder" init -input=false -lockfile=readonly > /dev/null || { echo "FAIL  terraform init in $folder"; exit 1; }
+  echo "PASS  terraform init in $folder"
+done
+'''
+
+[tasks.preflight]
+description = "Check tools, settings, sign-in, token, unit, Region, rule slots and the connection"
+run = "tools/status.py --preflight"
+
+[tasks.preview]
+description = "Every IAM role and policy Clumio gets, before anything exists"
+run = "0-check/preview/preview.sh"
+
+[tasks.plan]
+description = "Plan the target's folder into a saved plan, tfplan. Read it before apply"
+usage = 'arg "<target>" help="connect, s3, rds, aurora, ec2, ebs or lab" { choices "connect" "s3" "rds" "aurora" "ec2" "ebs" "lab" }'
+run = '''
+folder="$(tools/kit.py folder "$usage_target")" || { echo "$folder"; exit 1; }
+[ -d "$folder/.terraform" ] || terraform -chdir="$folder" init -input=false -lockfile=readonly > /dev/null
+terraform -chdir="$folder" plan -input=false -out=tfplan
+'''
+
+[tasks.plan-destroy]
+description = "Plan to destroy what the target's folder made, into tfplan. Read it before apply"
+usage = 'arg "<target>" help="connect, s3, rds, aurora, ec2, ebs or lab" { choices "connect" "s3" "rds" "aurora" "ec2" "ebs" "lab" }'
+run = '''
+folder="$(tools/kit.py folder "$usage_target")" || { echo "$folder"; exit 1; }
+terraform -chdir="$folder" plan -destroy -input=false -out=tfplan
+'''
+
+[tasks.show]
+description = "Show the target's saved plan again"
+usage = 'arg "<target>" help="connect, s3, rds, aurora, ec2, ebs or lab" { choices "connect" "s3" "rds" "aurora" "ec2" "ebs" "lab" }'
+run = '''
+folder="$(tools/kit.py folder "$usage_target")" || { echo "$folder"; exit 1; }
+terraform -chdir="$folder" show tfplan
+'''
+
+[tasks.apply]
+description = "Apply the target's saved plan, tfplan, once a person has read it"
+usage = 'arg "<target>" help="connect, s3, rds, aurora, ec2, ebs or lab" { choices "connect" "s3" "rds" "aurora" "ec2" "ebs" "lab" }'
+confirm = "Have you read {{usage.target}}'s saved plan, and do you want it applied?"
+run = '''
+folder="$(tools/kit.py folder "$usage_target")" || { echo "$folder"; exit 1; }
+[ -f "$folder/tfplan" ] || { echo "FAIL  no saved plan in $folder. Run: mise run plan $usage_target"; exit 1; }
+terraform -chdir="$folder" apply -input=false tfplan
+'''
+
+[tasks.status]
+description = "Who protects each tagged resource, and its last backup"
+run = "tools/status.py"
+
+[tasks.report]
+description = "The evidence for sign-off, with a verdict: a JSON file and an HTML page"
+usage = '''
+arg "<task_id>" help="the restore task ID, from Clumio Tasks"
+flag "--recovery-target-minutes <minutes>" help="your target, shown as MET or MISSED"
+'''
+run = 'tools/status.py --report --restore-task "$usage_task_id" ${usage_recovery_target_minutes:+--recovery-target-minutes "$usage_recovery_target_minutes"}'
+
+[tasks.teardown-check]
+description = "Whether teardown is safe now"
+run = "tools/status.py --teardown"
+
+[tasks.check]
+description = "This repository's offline checks"
+run = "./check.sh"

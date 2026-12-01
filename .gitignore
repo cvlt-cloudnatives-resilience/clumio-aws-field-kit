@@ -31,3 +31,7 @@ __pycache__/
 
 # Modules are called by others, who lock their own providers
 modules/**/.terraform.lock.hcl
+
+# Your own mise overrides, never committed
+mise.local.toml
+mise.*.local.toml
