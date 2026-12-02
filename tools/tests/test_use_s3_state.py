@@ -163,10 +163,11 @@ class Workshop(UseS3State):
         self.assertEqual(self.read("2-protect-rds/backend.tf"), workshop("2-protect-rds"))
         self.assertEqual(self.read("proof/lab/backend.tf"), workshop("proof-lab"))
 
-    def test_the_connection_stays_the_facilitators(self):
+    # Where the connection is read from is tools/kit.py join's to write: no 1-connect state may exist.
+    def test_the_connection_is_left_to_join(self):
         self.run_tool("acme-tfstate", "--workshop", "octocat")
         self.assertFalse(self.exists("1-connect/backend.tf"))
-        self.assertEqual(self.read("2-protect-s3/connect-state.auto.tfvars"), CONNECT_STATE)
+        self.assertFalse(self.exists("2-protect-s3/connect-state.auto.tfvars"))
         self.assertFalse(self.exists("proof/lab/connect-state.auto.tfvars"))
 
     def test_a_codename_a_key_cant_hold_is_refused(self):

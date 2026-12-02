@@ -8,6 +8,7 @@ Writes backend.tf in 1-connect and in each 2-protect- folder, one key each, and 
 folder where 1-connect's state is. It reads the account and Region from 1-connect/terraform.tfvars.
 With --workshop, 1-connect is the facilitator's: it gets no backend.tf, and each 2-protect- folder and
 proof/lab keep their state under workshop/<codename>/, so the facilitator can clear what a participant left.
+Where the connection is read from is left to tools/kit.py join.
 Nothing in AWS or Clumio changes, and the bucket is yours: create it first, in the same Region as your
 data, with versioning and encryption on. Exit codes: 0 written, 1 refused, 2 no bucket named.
 """
@@ -101,7 +102,7 @@ def main(arguments):
     region = settings["region"]
     for folder in folders:
         write(folder, "backend.tf", expected_backend(bucket, settings, folder, codename))
-        if folder.startswith("2-protect-"):
+        if folder.startswith("2-protect-") and codename is None:  # A workshop's connection is tools/kit.py join's to write.
             write(folder, "connect-state.auto.tfvars",
                   CONNECT_STATE.format(bucket=bucket, key=state_key(settings, "1-connect"), region=region))
     where = f"workshop/{codename}/" if codename else ""

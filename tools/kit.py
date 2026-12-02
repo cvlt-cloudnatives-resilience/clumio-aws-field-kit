@@ -15,13 +15,14 @@ Exit codes: 0 done; 1 refused, with why; 2 not a command or target. Runs on macO
 import configparser
 import getpass
 import hashlib
+import json
 import os
 import re
 import subprocess
 import sys
 
 import use_s3_state
-from status import ROOT, SETTING_SHAPES, read_settings
+from status import GLOBAL_UNIT, ROOT, SETTING_SHAPES, read_settings
 
 TARGETS = {"connect": "1-connect", "s3": "2-protect-s3", "rds": "2-protect-rds", "aurora": "2-protect-aurora",
            "ec2": "2-protect-ec2", "ebs": "2-protect-ebs", "lab": "proof/lab"}
@@ -42,6 +43,16 @@ region              = "{region}"
 organizational_unit = "{organizational_unit}"
 mode                = "{mode}"
 '''
+# The connection a workshop uses was made outside this clone: by the facilitator's own clone, CloudFormation
+# or the console. Each 2-protect- folder reads the same five values as from 1-connect's state, from a state
+# file that holds outputs only. It lives outside 1-connect/, so nobody takes it for the connection's own state.
+CONNECTION_STATE = os.path.join(".workshop", "connect.tfstate")
+CONNECT_LOCAL = '''connect_backend = "local"
+connect_config = {{
+  path = "../{path}"
+}}
+'''
+WORKLOADS = ["s3", "rds", "aurora", "ec2", "ebs"]
 NO_CODENAME = ("REFUSED: no codename. In a Codespace it comes from GITHUB_USER; elsewhere, export KIT_CODENAME "
                "(lowercase letters, digits and dashes).")
 
@@ -114,6 +125,9 @@ def join(env, run, ask, signed_in, owns):
     values = {}
     try:
         for key, variable, question in JOIN_VALUES:
+            if key == "bucket" and variable in env:  # Set empty on purpose: state stays in this Codespace.
+                values[key] = env[variable]
+                continue
             values[key] = env.get(variable) or (signed_in() if key == "account_id" else None) or ask(f"{question} ({variable}): ").strip()
     except EOFError:
         print("\nREFUSED: no terminal to ask in. Run tools/kit.py join in the terminal, or export "
@@ -125,7 +139,7 @@ def join(env, run, ask, signed_in, owns):
         print("REFUSED: " + "; ".join(problems) + ". Nothing was written.")
         return 1
     # A bucket name is global: one in another account, or a name someone took, must never get this state.
-    if not owns(values["bucket"], values["account_id"]):
+    if values["bucket"] and not owns(values["bucket"], values["account_id"]):
         print(f"REFUSED: the bucket {values['bucket']} isn't in account {values['account_id']}, or doesn't exist yet. "
               "Your facilitator creates it (docs/workshop.md). Nothing was written.")
         return 1
@@ -140,16 +154,39 @@ def join(env, run, ask, signed_in, owns):
     else:
         with open(path, "w", encoding="utf-8") as out:
             out.write(text)
-    if use_s3_state.main([values["bucket"], "--workshop", name]) != 0:
-        return 1
-    # Each folder was initialised on local state when the Codespace was built. It holds no state yet,
-    # so -reconfigure moves nothing: it points the folder at its key in the bucket.
-    for where in use_s3_state.workshop_folders():
-        if run(["terraform", "init", "-input=false", "-reconfigure", "-lockfile=readonly"], where) != 0:
-            print(f"FAIL  terraform init in {where}. Check your AWS sign-in (mise run aws-login), then run: mise run join")
+    write_connection(values)
+    if not values["bucket"]:
+        print("Your state stays in this Codespace: take your part down before you delete it (docs/workshop.md).")
+    else:
+        if use_s3_state.main([values["bucket"], "--workshop", name]) != 0:
             return 1
-    print(f"Joined {values['account_id']}/{values['region']} as {name}. Next: mise run lab:settings, or mise run settings <workload>.")
+        # Each folder was initialised on local state when the Codespace was built. It holds no state yet,
+        # so -reconfigure moves nothing: it points the folder at its key in the bucket.
+        for where in use_s3_state.workshop_folders():
+            if run(["terraform", "init", "-input=false", "-reconfigure", "-lockfile=readonly"], where) != 0:
+                print(f"FAIL  terraform init in {where}. Check your AWS sign-in (mise run aws-login), then run: mise run join")
+                return 1
+    print(f"Joined {values['account_id']}/{values['region']} as {name}. Next: mise run settings lab, or mise run settings <workload>.")
     return 0
+
+
+def write_connection(values):
+    """The connection's five values as a state file with outputs only, and each 2-protect- folder reading it."""
+    unit = GLOBAL_UNIT if values["organizational_unit"] == "global" else values["organizational_unit"]
+    kit_output = {"account_id": values["account_id"], "region": values["region"], "organizational_unit_id": unit,
+                  "unit_context": unit, "mode": values["mode"], "workloads": WORKLOADS}
+    kinds = {key: "string" for key in kit_output}
+    kinds["workloads"] = ["list", "string"]
+    # Only what terraform_remote_state reads: Terraform 1.17.2 read this shape (2-protect-s3's plan, 2026-12-02).
+    # It holds no lineage, so nothing takes it for a state Terraform wrote.
+    state = {"version": 4, "serial": 1, "outputs": {"kit": {"value": kit_output, "type": ["object", kinds]}}, "resources": []}
+    os.makedirs(os.path.join(ROOT, os.path.dirname(CONNECTION_STATE)), exist_ok=True)
+    with open(os.path.join(ROOT, CONNECTION_STATE), "w", encoding="utf-8") as out:
+        json.dump(state, out, indent=2)
+    for where in use_s3_state.step_folders():
+        if where.startswith("2-protect-"):
+            with open(os.path.join(ROOT, where, "connect-state.auto.tfvars"), "w", encoding="utf-8") as out:
+                out.write(CONNECT_LOCAL.format(path=CONNECTION_STATE))
 
 
 def aws_login(env, ask):

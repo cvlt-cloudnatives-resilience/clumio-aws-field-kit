@@ -7,14 +7,14 @@ Run the kit as a workshop in GitHub Codespaces. A facilitator connects one AWS a
 ## How it fits together
 
 ```
- Facilitator, once                         Each participant, in their own Codespace
- 1-connect applied in the shared account   2-protect-<workload> and proof/lab, under gold-<GitHub user>
- its state in the workshop's S3 bucket  -> reads the connection from that state
-                                           keeps its own state in the bucket, under workshop/<GitHub user>/
+ Facilitator, once                          Each participant, in their own Codespace
+ the shared account connected to Clumio     2-protect-<workload> and proof/lab, under gold-<GitHub user>
+ (CloudFormation, the console or this kit)  join writes the connection's account, Region and unit
+ the state bucket, clumio-field-kit-state   keeps its own state in the bucket, under workshop/<GitHub user>/
 ```
 
 - **The profile.** Each participant's profile is `gold-<GitHub user>`, from Codespaces' `GITHUB_USER`. It's the tag value `clumio-profile = gold-<user>`, and the start of each Clumio policy's name, so two participants never select each other's resources. A user name longer than 25 characters keeps its first 20, then a dash and 4 characters of its hash. `KIT_CODENAME` overrides the user name.
-- **The connection is the facilitator's.** In a workshop, `mise run plan connect` and `apply connect` refuse. `tools/status.py` passes the connection when it's healthy in the unit, and never offers it for teardown.
+- **The connection is the facilitator's, made any way.** A `2-protect-` folder needs only the connection's account, Region, unit, mode and workloads, which it normally reads from `1-connect`'s state. In a workshop, `mise run join` writes them to `.workshop/connect.tfstate`, a state file with those values and nothing else, and points each `2-protect-` folder at it. So a connection made with CloudFormation or in the console works, and no `1-connect` state is needed. Preflight asks Clumio whether that connection is there, healthy and in the unit. `mise run plan connect` and `apply connect` refuse, and `tools/status.py` never offers the connection for teardown.
 - **Only your own profile.** `tools/status.py` looks only at your profile, so another participant's backup never blocks your teardown, and their resources never stop your PROVEN.
 - **State in the bucket.** If a Codespace is deleted before teardown, the facilitator can still destroy what it made: [Clear what a participant left](#clear-what-a-participant-left).
 - **The Codespace.** `.devcontainer/devcontainer.json` installs mise, the tools in `mise.toml`, and runs `terraform init` in every folder from one plugin cache. It sets `MISE_ENV=workshop`, which adds `mise.workshop.toml`.
@@ -60,12 +60,22 @@ Never destroy `1-connect`: it's the facilitator's, and every participant's prote
 
 ### Before the day
 
-1. **A test account and Region** for the workshop, connected to Clumio in the **Global unit**. Every participant's rules count against one unit's limit: 25 in Global, 5 in a child unit ([seen live](operate.md#when-something-goes-wrong), *error_code 107*). S3 adds no rule. RDS, Aurora, EC2 and EBS add one rule each, per participant. With every participant trying all four, 25 rules hold 6 participants. Ask Clumio support to raise the limit, cap the room, or give each participant one or two of those four.
+1. **A test account connected to Clumio in `ap-southeast-1`.** An existing connection works, made with Clumio's CloudFormation template, in the console or with this kit. In the Clumio console, check three things: the connection's account and Region, its organizational unit, and that it covers the workloads participants will try (its asset types). The workshop assumes the **Global unit**: for a child unit, participants export `KIT_UNIT=<its ID>` before they join. Every participant's rules count against one unit's limit: 25 in Global, 5 in a child unit ([seen live](operate.md#when-something-goes-wrong), *error_code 107*). S3 adds no rule. RDS, Aurora, EC2 and EBS add one rule each, per participant. With every participant trying all four, 25 rules hold 6 participants. Ask Clumio support to raise the limit, cap the room, or give each participant one or two of those four.
 2. **One Clumio user and API token per participant**, with access to that unit. Never share one token.
-3. **The state bucket, `clumio-field-kit-state`, in `ap-southeast-1`,** with versioning on and public access blocked, as [Production](production.md#before-you-start) describes. `mise.workshop.toml` names it, and the Region. A bucket name is global, so create it before anyone else does, and never delete it while a workshop may use it: `mise run join` refuses a bucket that the signed-in account doesn't own.
-4. **Connect.** From a fresh clone, with `mode = "trial"` and every workload, run `tools/use_s3_state.py <bucket>`, then [Prepare](../README.md#prepare) and [Connect](../README.md#connect).
+3. **The state bucket, `clumio-field-kit-state`, in `ap-southeast-1`.** It holds each participant's own state, so you can destroy what a participant left after their Codespace is gone. Create it with versioning on and public access blocked, as [Production](production.md#before-you-start) describes. `mise.workshop.toml` names it, and the Region. A bucket name is global, so create it before anyone else does, and never delete it while a workshop may use it: `mise run join` refuses a bucket that the signed-in account doesn't own. Signed in to the shared account as yourself:
+
+   ```bash
+   aws s3api create-bucket --bucket clumio-field-kit-state --region ap-southeast-1 \
+     --create-bucket-configuration LocationConstraint=ap-southeast-1
+   aws s3api put-bucket-versioning --bucket clumio-field-kit-state --versioning-configuration Status=Enabled
+   aws s3api put-public-access-block --bucket clumio-field-kit-state --public-access-block-configuration \
+     BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+   ```
+
+   Until it exists, participants can export `KIT_STATE_BUCKET=` (empty) before they join: their state then stays in their Codespace.
+4. **No connection yet?** Make one from your own clone, with `mode = "trial"` and every workload: [Prepare](../README.md#prepare) and [Connect](../README.md#connect). Its state can stay on your machine: participants never read it.
 5. **Temporary AWS credentials for each participant**, lasting the workshop. Mint them from an IAM user or IAM Identity Center, not from an assumed role: AWS caps a chained role's session at one hour. Because each participant's GitHub user is known before the day, a session tag can carry it, so the credentials can be scoped to that participant's own resources and state keys. The permissions, to be settled in the dry run:
-   - the state bucket: `s3:ListBucket`; `s3:GetObject` on `1-connect`'s key; `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` under `clumio/<account>/<region>/workshop/`
+   - the state bucket: `s3:ListBucket`; `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` under `clumio/<account>/<region>/workshop/`
    - what `tools/status.py` reads: `tag:GetResources`, and EC2's and RDS's describe calls
    - creating and deleting the lab's parts, in the workshop Region only
    - no IAM changes
@@ -76,10 +86,10 @@ Never destroy `1-connect`: it's the facilitator's, and every participant's prote
 
 A participant's state is in the bucket under `clumio/<account>/<region>/workshop/<user>/`, so nothing they made depends on their Codespace. To destroy what one left:
 
-1. In a fresh clone, write `1-connect/terraform.tfvars` with the workshop's account, Region, unit and mode.
-2. Run `tools/use_s3_state.py <bucket> --workshop <user>`, then `terraform init` in each `2-protect-` folder and in `proof/lab`.
-3. Run `KIT_SHARED_CONNECTION=1 tools/status.py --profile gold-<user> --teardown`, then destroy each folder that holds state, as [Take your part down](#take-your-part-down) does.
+1. Open a Codespace on the workshop's branch, or use a fresh clone with `MISE_ENV=workshop`, signed in to the shared account.
+2. Run `KIT_CODENAME=<user> mise run join`. It wires every folder to that participant's keys in the bucket.
+3. Run `KIT_CODENAME=<user> mise run teardown-check`, then destroy each folder that holds state, as [Take your part down](#take-your-part-down) does, with `KIT_CODENAME=<user>` in front of each command.
 
 ### After the workshop
 
-When every participant's state is empty, take the connection down from your own clone: [Take a trial down](../README.md#take-a-trial-down).
+When every participant's state is empty, the connection can stay for the next workshop. If this kit made it, and you want it gone, take it down from your own clone: [Take a trial down](../README.md#take-a-trial-down). A connection made with CloudFormation comes down the way it was made: delete that stack.

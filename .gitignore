@@ -35,3 +35,6 @@ modules/**/.terraform.lock.hcl
 # Your own mise overrides, never committed
 mise.local.toml
 mise.*.local.toml
+
+# The workshop connection tools/kit.py join writes: it names the shared account
+.workshop/

@@ -2,6 +2,7 @@
 import configparser
 import contextlib
 import io
+import json
 import os
 import shutil
 import stat
@@ -23,6 +24,15 @@ region              = "ap-southeast-2"
 organizational_unit = "global"
 mode                = "trial"
 '''
+
+# Where each 2-protect- folder reads the connection from in a workshop: join's own file, never 1-connect's state.
+CONNECT_LOCAL = '''connect_backend = "local"
+connect_config = {
+  path = "../.workshop/connect.tfstate"
+}
+'''
+
+GLOBAL = "00000000-0000-0000-0000-000000000000"
 
 FACILITATOR = {"KIT_ACCOUNT_ID": "123456789012", "KIT_REGION": "ap-southeast-2", "KIT_UNIT": "global",
                "KIT_MODE": "trial", "KIT_STATE_BUCKET": "acme-workshop-state"}
@@ -160,9 +170,34 @@ class Join(WithRoot):
         self.assertEqual(self.read("1-connect/terraform.tfvars"), JOINED_SETTINGS)
         self.assertIn('key          = "clumio/123456789012/ap-southeast-2/workshop/octocat/2-protect-s3/terraform.tfstate"',
                       self.read("2-protect-s3/backend.tf"))
-        self.assertIn('key    = "clumio/123456789012/ap-southeast-2/1-connect/terraform.tfstate"',
-                      self.read("2-protect-s3/connect-state.auto.tfvars"))
+        self.assertEqual(self.read("2-protect-s3/connect-state.auto.tfvars"), CONNECT_LOCAL)
+        self.assertEqual(self.read("2-protect-rds/connect-state.auto.tfvars"), CONNECT_LOCAL)
         self.assertFalse(os.path.exists(self.path("1-connect/backend.tf")))
+        self.assertFalse(os.path.exists(self.path("1-connect/terraform.tfstate")))
+
+    # The connection was made outside this kit (CloudFormation, the console): no 1-connect state exists.
+    # The 2-protect- folders read the same five values from a state file holding outputs only.
+    def test_join_writes_the_connection_as_outputs_only(self):
+        self.run_kit("join", env=dict(FACILITATOR, GITHUB_USER="octocat"))
+        state = json.loads(self.read(".workshop/connect.tfstate"))
+        self.assertEqual(state["outputs"]["kit"]["value"], {
+            "account_id": "123456789012", "region": "ap-southeast-2", "organizational_unit_id": GLOBAL,
+            "unit_context": GLOBAL, "mode": "trial", "workloads": ["s3", "rds", "aurora", "ec2", "ebs"]})
+        self.assertEqual(state["resources"], [])
+
+    def test_a_child_unit_is_both_the_unit_and_its_context(self):
+        unit = "11111111-2222-3333-4444-555555555555"
+        self.run_kit("join", env=dict(FACILITATOR, GITHUB_USER="octocat", KIT_UNIT=unit))
+        kit_output = json.loads(self.read(".workshop/connect.tfstate"))["outputs"]["kit"]["value"]
+        self.assertEqual((kit_output["organizational_unit_id"], kit_output["unit_context"]), (unit, unit))
+
+    def test_no_bucket_keeps_state_in_the_codespace(self):
+        code, printed = self.run_kit("join", env=dict(FACILITATOR, GITHUB_USER="octocat", KIT_STATE_BUCKET=""), owner="111111111111")
+        self.assertEqual(code, 0, printed)
+        self.assertFalse(os.path.exists(self.path("2-protect-s3/backend.tf")))
+        self.assertEqual(self.read("2-protect-s3/connect-state.auto.tfvars"), CONNECT_LOCAL)
+        self.assertEqual(self.calls, [])
+        self.assertIn("Codespace", printed)
 
     def test_join_initialises_each_folder_on_the_new_backend(self):
         self.run_kit("join", env=dict(FACILITATOR, GITHUB_USER="octocat"))
