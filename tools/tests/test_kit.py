@@ -78,7 +78,7 @@ class WithRoot(unittest.TestCase):
         with open(self.path(name), "w", encoding="utf-8") as out:
             out.write(text)
 
-    def run_kit(self, *arguments, env=None, answers=None):
+    def run_kit(self, *arguments, env=None, answers=None, signed_in=None, owner=None):
         printed = io.StringIO()
         answers = list(answers or [])
 
@@ -89,7 +89,8 @@ class WithRoot(unittest.TestCase):
         with mock.patch.object(kit, "ROOT", self.root), mock.patch.object(use_s3_state, "ROOT", self.root), \
                 contextlib.redirect_stdout(printed):
             code = kit.main(list(arguments), env=env if env is not None else {"GITHUB_USER": "octocat"},
-                            run=run, ask=lambda prompt, secret=False: answers.pop(0) if answers else "")
+                            run=run, ask=lambda prompt, secret=False: answers.pop(0) if answers else "",
+                            signed_in=lambda: signed_in, owns=lambda bucket, account: owner in (None, account))
         return code, printed.getvalue()
 
 
@@ -170,6 +171,20 @@ class Join(WithRoot):
         for _, command in self.calls:
             self.assertEqual(command, ["terraform", "init", "-input=false", "-reconfigure", "-lockfile=readonly"])
 
+    def test_the_account_comes_from_the_aws_sign_in(self):
+        env = {k: v for k, v in FACILITATOR.items() if k != "KIT_ACCOUNT_ID"}
+        code, _ = self.run_kit("join", env=dict(env, GITHUB_USER="octocat"), signed_in="123456789012")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read("1-connect/terraform.tfvars"), JOINED_SETTINGS)
+
+    def test_a_bucket_another_account_owns_is_refused_and_nothing_is_written(self):
+        code, printed = self.run_kit("join", env=dict(FACILITATOR, GITHUB_USER="octocat"), owner="999999999999")
+        self.assertEqual(code, 1)
+        self.assertIn("acme-workshop-state", printed)
+        self.assertIn("123456789012", printed)
+        self.assertFalse(os.path.exists(self.path("1-connect/terraform.tfvars")))
+        self.assertEqual(self.calls, [])
+
     def test_missing_values_are_asked_for(self):
         env = {"GITHUB_USER": "octocat"}
         code, _ = self.run_kit("join", env=env, answers=["123456789012", "ap-southeast-2", "global", "trial", "acme-workshop-state"])
@@ -181,7 +196,8 @@ class Join(WithRoot):
             raise EOFError()
         printed = io.StringIO()
         with mock.patch.object(kit, "ROOT", self.root), contextlib.redirect_stdout(printed):
-            code = kit.main(["join"], env={"GITHUB_USER": "octocat"}, run=lambda c, f: 0, ask=no_terminal)
+            code = kit.main(["join"], env={"GITHUB_USER": "octocat"}, run=lambda c, f: 0, ask=no_terminal,
+                            signed_in=lambda: None, owns=lambda bucket, account: True)
         self.assertEqual(code, 1)
         self.assertIn("KIT_ACCOUNT_ID", printed.getvalue())
         self.assertFalse(os.path.exists(self.path("1-connect/terraform.tfvars")))

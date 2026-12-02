@@ -27,7 +27,7 @@ Run every command from the repository's root folder, in the Codespace's terminal
 |---|---|---|---|
 | W.1 | Person | Before you open the Codespace: in GitHub, Settings, Codespaces, add the secrets `CLUMIO_API_TOKEN` (your own token) and `CLUMIO_API_BASE_URL`, and give this repository access to both. Then open the repository in a Codespace | The terminal ends with `codename <you>, profile gold-<you>` |
 | W.2 | Person | `mise run aws-login`, and paste the three values your facilitator gave you | `PASS  signed in to AWS` |
-| W.3 | Person | `mise run join`, and answer with the values your facilitator gave you | `Joined <account>/<region> as <you>` |
+| W.3 | Anyone | `mise run join`. It asks nothing: the account comes from your AWS sign-in, and the Region, unit, mode and bucket from `mise.workshop.toml` | `Joined <account>/ap-southeast-1 as <you>` |
 | W.4 | Anyone | `mise run settings lab`, then set `parts` in `proof/lab/terraform.tfvars` to what you'll try. [The parts](../proof/README.md#the-lab) | Settings written, with your profile |
 | W.5 | Anyone | `mise run plan lab` | A plan that adds only the parts you chose |
 | STOP | Person | Read the plan. Go, or stop | |
@@ -62,14 +62,14 @@ Never destroy `1-connect`: it's the facilitator's, and every participant's prote
 
 1. **A test account and Region** for the workshop, connected to Clumio in the **Global unit**. Every participant's rules count against one unit's limit: 25 in Global, 5 in a child unit ([seen live](operate.md#when-something-goes-wrong), *error_code 107*). S3 adds no rule. RDS, Aurora, EC2 and EBS add one rule each, per participant. With every participant trying all four, 25 rules hold 6 participants. Ask Clumio support to raise the limit, cap the room, or give each participant one or two of those four.
 2. **One Clumio user and API token per participant**, with access to that unit. Never share one token.
-3. **A state bucket**, as [Production](production.md#before-you-start) describes.
+3. **The state bucket, `clumio-field-kit`, in `ap-southeast-1`,** with versioning on and public access blocked, as [Production](production.md#before-you-start) describes. `mise.workshop.toml` names it, and the Region. A bucket name is global, so create it before anyone else does, and never delete it while a workshop may use it: `mise run join` refuses a bucket that the signed-in account doesn't own.
 4. **Connect.** From a fresh clone, with `mode = "trial"` and every workload, run `tools/use_s3_state.py <bucket>`, then [Prepare](../README.md#prepare) and [Connect](../README.md#connect).
 5. **Temporary AWS credentials for each participant**, lasting the workshop. Mint them from an IAM user or IAM Identity Center, not from an assumed role: AWS caps a chained role's session at one hour. Because each participant's GitHub user is known before the day, a session tag can carry it, so the credentials can be scoped to that participant's own resources and state keys. The permissions, to be settled in the dry run:
    - the state bucket: `s3:ListBucket`; `s3:GetObject` on `1-connect`'s key; `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` under `clumio/<account>/<region>/workshop/`
    - what `tools/status.py` reads: `tag:GetResources`, and EC2's and RDS's describe calls
    - creating and deleting the lab's parts, in the workshop Region only
    - no IAM changes
-6. **Hand each participant**: their temporary credentials, and five values for `mise run join`: the account ID (`KIT_ACCOUNT_ID`), the Region (`KIT_REGION`), the unit (`KIT_UNIT`, `global`), the mode (`KIT_MODE`, `trial`) and the bucket (`KIT_STATE_BUCKET`). Never commit them to this repository: it's public.
+6. **Hand each participant their temporary credentials.** `mise run join` needs nothing else. Another Region, unit or bucket: participants export `KIT_REGION`, `KIT_UNIT` or `KIT_STATE_BUCKET` before they join. Never commit an account ID to this repository: it's public.
 7. **Codespaces prebuilds** for the workshop's branch, in the repository's settings, so a Codespace opens with the tools installed and every folder initialised.
 
 ### Clear what a participant left

@@ -106,7 +106,7 @@ def settings(target, env):
     return 0
 
 
-def join(env, run, ask):
+def join(env, run, ask, signed_in, owns):
     name = codename(env)
     if not name:
         print(NO_CODENAME)
@@ -114,7 +114,7 @@ def join(env, run, ask):
     values = {}
     try:
         for key, variable, question in JOIN_VALUES:
-            values[key] = env.get(variable) or ask(f"{question} ({variable}): ").strip()
+            values[key] = env.get(variable) or (signed_in() if key == "account_id" else None) or ask(f"{question} ({variable}): ").strip()
     except EOFError:
         print("\nREFUSED: no terminal to ask in. Run tools/kit.py join in the terminal, or export "
               + ", ".join(variable for _, variable, _ in JOIN_VALUES) + " first. Nothing was written.")
@@ -123,6 +123,11 @@ def join(env, run, ask):
                 for key, (shape, meaning) in SETTING_SHAPES.items() if not re.match(shape, values[key])]
     if problems:
         print("REFUSED: " + "; ".join(problems) + ". Nothing was written.")
+        return 1
+    # A bucket name is global: one in another account, or a name someone took, must never get this state.
+    if not owns(values["bucket"], values["account_id"]):
+        print(f"REFUSED: the bucket {values['bucket']} isn't in account {values['account_id']}, or doesn't exist yet. "
+              "Your facilitator creates it (docs/workshop.md). Nothing was written.")
         return 1
     text = JOINED.format(**values)
     path = os.path.join(ROOT, "1-connect", "terraform.tfvars")
@@ -173,6 +178,19 @@ def aws_login(env, ask):
     return 0
 
 
+def aws_account():
+    """The account the AWS sign-in is for, or None."""
+    answer = subprocess.run(["aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text"],
+                            capture_output=True, text=True)
+    return answer.stdout.strip() if answer.returncode == 0 else None
+
+
+def bucket_owned_by(bucket, account):
+    """True when the bucket exists and that account owns it. S3 answers 403 for anyone else's."""
+    return subprocess.run(["aws", "s3api", "head-bucket", "--bucket", bucket, "--expected-bucket-owner", account],
+                          capture_output=True, text=True).returncode == 0
+
+
 def run_in(command, where):
     return subprocess.run(command, cwd=os.path.join(ROOT, where)).returncode
 
@@ -181,7 +199,7 @@ def ask_person(prompt, secret=False):
     return getpass.getpass(prompt) if secret else input(prompt)
 
 
-def main(arguments, env=os.environ, run=run_in, ask=ask_person):
+def main(arguments, env=os.environ, run=run_in, ask=ask_person, signed_in=aws_account, owns=bucket_owned_by):
     command, rest = (arguments[0], arguments[1:]) if arguments else ("", [])
     if command == "codename" and not rest:
         print(codename(env))
@@ -194,7 +212,7 @@ def main(arguments, env=os.environ, run=run_in, ask=ask_person):
     if command == "settings" and len(rest) == 1:
         return settings(rest[0], env)
     if command == "join" and not rest:
-        return join(env, run, ask)
+        return join(env, run, ask, signed_in, owns)
     if command == "aws-login" and not rest:
         return aws_login(env, ask)
     print(__doc__.split("\n\n")[1])
