@@ -8,7 +8,7 @@
     "MISE_ENV": "workshop",
     "PATH": "/home/vscode/.local/share/mise/shims:${containerEnv:PATH}"
   },
-  "onCreateCommand": "mise trust --all && mise install",
+  "onCreateCommand": "mise trust mise.toml && mise trust mise.workshop.toml && mise install",
   "updateContentCommand": "mise run init",
   "postCreateCommand": "mise run whoami && echo 'Next: mise run aws-login, then mise run join. The steps: docs/workshop.md'",
   "secrets": {
