@@ -18,7 +18,7 @@ AWS_PROFILE = "workshop"     # where mise run aws-login saves your credentials
 KIT_REGION = "{{ get_env(name='KIT_REGION', default='ap-southeast-1') }}" # Singapore
 KIT_UNIT = "{{ get_env(name='KIT_UNIT', default='global') }}"
 KIT_MODE = "{{ get_env(name='KIT_MODE', default='trial') }}"
-KIT_STATE_BUCKET = "{{ get_env(name='KIT_STATE_BUCKET', default='clumio-field-kit') }}" # The account comes from your AWS sign-in
+KIT_STATE_BUCKET = "{{ get_env(name='KIT_STATE_BUCKET', default='clumio-field-kit-state') }}" # The account comes from your AWS sign-in
 AWS_REGION = "{{ get_env(name='KIT_REGION', default='ap-southeast-1') }}"
 
 [tasks.aws-login]

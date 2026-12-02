@@ -178,7 +178,7 @@ class Join(WithRoot):
         self.assertEqual(self.read("1-connect/terraform.tfvars"), JOINED_SETTINGS)
 
     def test_a_bucket_another_account_owns_is_refused_and_nothing_is_written(self):
-        code, printed = self.run_kit("join", env=dict(FACILITATOR, GITHUB_USER="octocat"), owner="999999999999")
+        code, printed = self.run_kit("join", env=dict(FACILITATOR, GITHUB_USER="octocat"), owner="111111111111")
         self.assertEqual(code, 1)
         self.assertIn("acme-workshop-state", printed)
         self.assertIn("123456789012", printed)
